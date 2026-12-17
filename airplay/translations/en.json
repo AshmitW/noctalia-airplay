@@ -1,0 +1,12 @@
+{
+  "settings": {
+    "receiver_name": {
+      "label": "Receiver name",
+      "description": "Name shown in Screen Mirroring. Changing settings restarts the active receiver."
+    },
+    "allowed_devices": {
+      "label": "Personal devices",
+      "description": "Add one AirPlay device ID per row (six hex pairs separated by colons). An empty or invalid list disables Personal mode. Guest mode uses a one-time code."
+    }
+  }
+}

@@ -1,0 +1,10 @@
+[[plugin]]
+id = "ashmitw/airplay"
+name = "AirPlay"
+version = "0.2.0"
+author = "ashmitw"
+icon = "brand-apple"
+description = "Receive AirPlay with personal and single-session guest modes."
+plugin_api = 56
+tags = ["bar", "panel", "service"]
+dependencies = ["uxplay", "python3", "stdbuf"]

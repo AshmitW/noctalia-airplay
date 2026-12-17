@@ -1,0 +1,47 @@
+local helper = noctalia.pluginDir() .. "/receiver.py"
+local data = noctalia.pluginDataDir()
+local path = data and data .. "/receiver.json"
+
+local function failure()
+  noctalia.state.set("receiver", { mode = "Off", state = "Receiver failed" })
+end
+
+local function command(msg)
+  if not msg or not table.find({"Personal", "Guest", "Off", "Reload"}, msg.mode) then return end
+  noctalia.runAsync({"python3", helper, msg.mode}, function(result)
+    if result.exitCode ~= 0 then failure() end
+  end)
+end
+
+local function save()
+  if not path then return false end
+  local config = noctalia.json.encode({
+    name = noctalia.getConfig("receiver_name") or "AirPlay",
+    devices = noctalia.getConfig("allowed_devices") or {},
+  })
+  return config and noctalia.writeFile(path .. ".new", config) and noctalia.renameFile(path .. ".new", path)
+end
+
+function onConfigChanged()
+  command({ mode = if save() then "Reload" else "Off" })
+end
+
+local function quote(value)
+  return "'" .. value:gsub("'", "'\\''") .. "'"
+end
+
+local function start()
+  if not save() then return false end
+  noctalia.state.set("receiver", { mode = "Personal", state = "Starting" })
+  return noctalia.runStream("exec python3 " .. quote(helper) .. " --config " .. quote(path), function(line)
+    local event = noctalia.json.decode(line)
+    if type(event) ~= "table" then return end
+    noctalia.state.set("receiver", event)
+    if event.code and event.code ~= "" then
+      noctalia.osd.show("brand-apple", "AirPlay  " .. event.code)
+    end
+  end)
+end
+
+noctalia.state.watch("command", command)
+if not start() then failure() end

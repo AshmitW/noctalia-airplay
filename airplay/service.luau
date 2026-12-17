@@ -1,3 +1,4 @@
+--!nonstrict
 local helper = noctalia.pluginDir() .. "/receiver.py"
 local data = noctalia.pluginDataDir()
 local path = data and data .. "/receiver.json"
@@ -35,13 +36,16 @@ end
 
 local function start()
   if not save() then return false end
+  for _, executable in ipairs({ "python3", "uxplay", "stdbuf" }) do
+    if not noctalia.commandExists(executable) then return false end
+  end
   noctalia.state.set("receiver", { mode = "Personal", state = "Starting" })
   return noctalia.runStream("exec python3 " .. quote(helper) .. " --config " .. quote(path), function(line)
     local event = noctalia.json.decode(line)
     if type(event) ~= "table" then return end
     noctalia.state.set("receiver", event)
     if event.code and event.code ~= "" then
-      noctalia.osd.show("brand-apple", "AirPlay  " .. event.code)
+      noctalia.osd.show("brand-apple", noctalia.tr("code", { code = event.code }))
     end
   end)
 end

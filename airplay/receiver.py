@@ -7,6 +7,7 @@ import secrets
 import select
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -73,7 +74,7 @@ def store_devices(rows):
 class Receiver:
     def __init__(self, config):
         self.config = config
-        self.name = 'AirPlay'
+        self.name = "AirPlay"
         self.child = None
         self.mode = "Off"
         self.state = "Off"
@@ -114,6 +115,15 @@ class Receiver:
             self.publish("Off")
             return
         self.publish("Starting")
+        try:
+            self.launch()
+        except OSError:
+            self.mode = "Off"
+            self.expiry = None
+            self.publish("Receiver failed")
+
+    def launch(self):
+        mode = self.mode
         args = BASE + ["-n", self.name]
         # Keep device IDs out of process listings. Enforce restriction even if the file fails to load.
         fd = os.memfd_create("airplay-options")
@@ -131,9 +141,11 @@ class Receiver:
                 # Reject every request until the user explicitly adds a device.
                 args.append("-restrict")
                 self.expiry = time.monotonic() + 120
-            else:
+            elif mode == "Guest":
                 args.append("-pw")
                 self.expiry = time.monotonic() + 300
+            else:
+                raise ValueError("Unknown receiver mode")
             self.child = subprocess.Popen(
                 args + ["-rc", f"/proc/self/fd/{fd}"], pass_fds=(fd,),
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -166,6 +178,7 @@ class Receiver:
                 return
             if store_devices(self.rows + [f"{name} | {device}"]):
                 self.candidate = None
+                self.expiry = time.monotonic() + 5
                 self.publish("Saving")
                 return
         except (ValueError, OSError):
@@ -179,6 +192,9 @@ class Receiver:
             self.publish("Listening")
         if match := REQUEST.fullmatch(line):
             self.request(match[1], match[2].upper())
+            if self.mode != "Discover":
+                self.probe = time.monotonic() + 2
+            return
         if self.mode == "Discover":
             return
         if line.startswith(("Accepted ", "Connection closed on socket", "connection request from ")):
@@ -187,8 +203,8 @@ class Receiver:
             if match := re.search(r'ENTER PIN = "(\d{4})" AS AIRPLAY PASSWORD', line):
                 self.clear = time.monotonic() + 60
                 self.publish("Pairing", match[1])
-        if any(s in line for s in ("begin video stream wxh", "start audio connection",
-                                   "Client authentication success", "Mirroring initialized successfully")):
+        if line.startswith(("begin video stream wxh", "start audio connection",
+                            "Client authentication success", "Mirroring initialized successfully")):
             self.clear = self.expiry = self.disconnect = None
             self.used = True
             self.probe = time.monotonic() + 2
@@ -273,7 +289,10 @@ def main():
         if len(sys.argv) != 3 or sys.argv[1] != "--config":
             raise SystemExit("Expected --config PATH or a receiver command")
         RUNTIME.mkdir(mode=0o700, exist_ok=True)
-        with (RUNTIME / "lock").open("w") as lock:
+        info = RUNTIME.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise SystemExit("Unsafe AirPlay runtime directory")
+        with (RUNTIME / "lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             Path(CONTROL).unlink(missing_ok=True)
             control.bind(CONTROL)

@@ -1,3 +1,7 @@
+--!nonstrict
+local labels = require("./labels.luau")
+local tr = noctalia.tr
+
 local function status()
   return noctalia.state.get("receiver") or { mode = "Personal", state = "Starting" }
 end
@@ -11,13 +15,16 @@ function update()
     else "error"
   barWidget.setGlyph(if s.state == "Off" then "brand-apple" else "brand-apple-filled")
   barWidget.setGlyphColor(color)
-  barWidget.setText(if s.mode == "Guest" then "Guest" elseif s.mode == "Discover" then "Add device" else "")
+  barWidget.setText(if s.mode == "Guest" or s.mode == "Discover" then labels.mode(s.mode) else "")
+  local access = if s.mode == "Guest" then tr("tooltip.code")
+    elseif s.mode == "Personal" and (s.state == "Listening" or s.state == "Connected") then tr("tooltip.allowed")
+    else tr("tooltip.closed")
   barWidget.setTooltip({
-    {"AirPlay · " .. (s.name or "AirPlay"), s.state},
-    {"Mode", s.mode},
-    if s.state == "Connected" and s.label then {"Device", s.label} else {"Access", if s.mode == "Guest" then "One-time code" elseif s.mode == "Personal" then "Allowed devices" else "Closed"},
-    {"Click", if s.mode == "Off" then "Start receiver" else "Stop receiver"},
-    {"Right-click", "AirPlay settings"},
+    {labels.title(s), labels.state(s)},
+    {tr("tooltip.mode"), labels.mode(s.mode)},
+    if s.state == "Connected" and s.label then {tr("tooltip.device"), s.label} else {tr("tooltip.access"), access},
+    {tr("tooltip.click"), if s.mode == "Off" then tr("tooltip.start") else tr("tooltip.stop")},
+    {tr("tooltip.right"), tr("action.settings")},
   })
 end
 

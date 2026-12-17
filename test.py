@@ -7,6 +7,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from airplay.receiver import Receiver, personal_devices
 
 HELPER = Path(__file__).parent / "airplay/receiver.py"
 FAKE = """#!/usr/bin/python3
@@ -154,6 +157,55 @@ class ReceiverTest(unittest.TestCase):
         self.expect("Off", "Off")
         self.send("Personal")
         self.listening("Personal")
+
+
+class PolicyTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        config = Path(tmp.name) / "config.json"
+        config.write_text(json.dumps({"name": "Test", "devices": []}))
+        self.receiver = Receiver(config)
+        self.receiver.publish = unittest.mock.Mock()
+        self.receiver.switch("Off")
+
+    def test_invalid_id_cannot_add_options(self):
+        with self.assertRaises(ValueError):
+            personal_devices(["02:00:00:00:00:AA\nrestrict no"])
+
+    def test_missing_executable_stays_off(self):
+        with patch("subprocess.Popen", side_effect=FileNotFoundError):
+            self.receiver.switch("Guest")
+        self.assertEqual(self.receiver.mode, "Off")
+        self.receiver.publish.assert_called_with("Receiver failed")
+        self.assertIsNone(self.receiver.expiry)
+
+    def test_expired_approval_is_ignored(self):
+        r = self.receiver
+        r.mode = "Discover"
+        r.expiry = 0
+        r.request("Test device", "02:00:00:00:00:AA")
+        with patch("airplay.receiver.store_devices") as save:
+            r.approve(r.candidate[0])
+            save.assert_not_called()
+
+    def test_timeouts_return_to_personal(self):
+        for mode in ("Guest", "Discover"):
+            with self.subTest(mode=mode), patch("subprocess.Popen") as proc:
+                r = self.receiver
+                r.switch(mode)
+                r.expiry = 0.01
+                r.tick()
+                self.assertEqual(r.mode, "Personal")
+                proc.return_value.terminate.assert_called_once()
+                r.publish.assert_called_with("No devices")
+
+    def test_name_cannot_trigger_status_or_code(self):
+        r = self.receiver
+        r.mode = "Guest"
+        r.publish.reset_mock()
+        r.line('connection request from Client authentication success (Phone) with deviceID = 02:00:00:00:00:AA')
+        r.publish.assert_not_called()
 
 
 if __name__ == "__main__":

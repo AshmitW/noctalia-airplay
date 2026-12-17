@@ -2,11 +2,67 @@
   "settings": {
     "receiver_name": {
       "label": "Receiver name",
-      "description": "Name shown in Screen Mirroring. Changing settings restarts the active receiver."
+      "description": "Name shown in Screen Mirroring. Changing receiver settings restarts the active receiver."
     },
     "allowed_devices": {
       "label": "Personal devices",
-      "description": "Use Add device in the AirPlay menu, or enter Name | ID per row. To rename a phone, edit the name before the bar. IDs alone also work. Empty or invalid lists block Personal mode."
+      "description": "Use Add device or enter one Name | ID per row. Edit the name before the separator to rename a device. IDs alone also work. An empty or invalid list blocks Personal mode."
     }
+  },
+  "title": "AirPlay · {name}",
+  "code": "AirPlay  {code}",
+  "mode": {
+    "personal": "Personal",
+    "guest": "Guest",
+    "discover": "Add device",
+    "off": "Off"
+  },
+  "state": {
+    "starting": "Starting",
+    "listening": "Listening",
+    "discovering": "Discovering",
+    "connected": "Connected",
+    "pairing": "Pairing",
+    "review": "Review",
+    "saving": "Saving",
+    "off": "Off",
+    "save_failed": "Save failed",
+    "no_devices": "No devices",
+    "invalid_list": "Invalid list",
+    "config_error": "Config error",
+    "receiver_failed": "Receiver failed"
+  },
+  "action": {
+    "cancel": "Cancel",
+    "allow": "Allow device",
+    "add": "Add device",
+    "start": "Start",
+    "stop": "Stop",
+    "settings": "AirPlay settings"
+  },
+  "hint": {
+    "review": "Only allow a device you recognize. After approval, connect again from the device.",
+    "save": "Could not save this device. Check Personal devices in settings.",
+    "discover": "Select {name} in Screen Mirroring within two minutes. The first connection will be declined.",
+    "connected": "Stop the receiver before changing modes.",
+    "devices": "Add a device or check Personal devices in settings.",
+    "pairing": "Enter this code on the guest device",
+    "guest": "Returns to Personal after disconnect or five minutes without a guest.",
+    "off": "Start Personal to allow your devices.",
+    "listen": "Open Screen Mirroring and select {name}.",
+    "error": "Check the receiver settings and required programs, then restart the receiver.",
+    "add": "Add a personal device"
+  },
+  "tooltip": {
+    "mode": "Mode",
+    "device": "Device",
+    "access": "Access",
+    "code": "One-time code",
+    "allowed": "Allowed devices",
+    "closed": "Closed",
+    "click": "Click",
+    "right": "Right-click",
+    "start": "Start receiver",
+    "stop": "Stop receiver"
   }
 }

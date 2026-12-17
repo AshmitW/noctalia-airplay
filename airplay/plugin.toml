@@ -1,6 +1,6 @@
 id = "ashmitw/airplay"
 name = "AirPlay"
-version = "0.2.0"
+version = "0.3.0"
 author = "ashmitw"
 icon = "brand-apple"
 description = "Receive AirPlay with personal and single-session guest modes."
@@ -17,10 +17,10 @@ id = "status"
 entry = "widget.luau"
 
 [[panel]]
-id = "menu"
+id = "AirPlay"
 entry = "menu.luau"
-width = 340
-height = 252
+width = 360
+height = 250
 placement = "attached"
 position = "auto"
 

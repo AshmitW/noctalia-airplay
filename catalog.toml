@@ -1,7 +1,7 @@
 [[plugin]]
 id = "ashmitw/airplay"
 name = "AirPlay"
-version = "0.2.0"
+version = "0.3.0"
 author = "ashmitw"
 icon = "brand-apple"
 description = "Receive AirPlay with personal and single-session guest modes."

@@ -7,7 +7,10 @@ local function failure()
 end
 
 local function command(msg)
-  if not msg or not table.find({"Personal", "Guest", "Off", "Reload"}, msg.mode) then return end
+  if not msg then return end
+  if msg.mode == "Allow" and type(msg.token) == "string" and msg.token:match("^%x+$") then
+    msg = { mode = "Allow:" .. msg.token }
+  elseif not table.find({"Personal", "Guest", "Discover", "Off", "Reload"}, msg.mode) then return end
   noctalia.runAsync({"python3", helper, msg.mode}, function(result)
     if result.exitCode ~= 0 then failure() end
   end)

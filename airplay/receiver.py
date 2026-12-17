@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import select
 import signal
 import socket
@@ -14,17 +15,59 @@ RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"]) / "noctalia-airplay"
 CONTROL = str(RUNTIME / "control")
 BASE = ["stdbuf", "-oL", "-eL", "uxplay", "-nh", "-fps", "60", "-vsync", "no"]
 DEVICE_ID = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}")
+REQUEST = re.compile(r"^connection request from (.*?) \([^\n]*\) with deviceID = ([0-9a-fA-F:]{17})$")
 
 
-def personal_ids(devices):
+def personal_devices(devices):
     if not devices:
         raise ValueError("No devices")
     if not isinstance(devices, list) or not all(isinstance(d, str) for d in devices):
         raise ValueError("Invalid list")
-    ids = list(dict.fromkeys(d.strip().upper() for d in devices))
-    if not all(DEVICE_ID.fullmatch(d) for d in ids):
-        raise ValueError("Invalid list")
-    return ids
+    result = {}
+    for row in devices:
+        label, _, raw = row.rpartition("|")
+        device = raw.strip().upper()
+        if not DEVICE_ID.fullmatch(device) or "|" in label:
+            raise ValueError("Invalid list")
+        result.setdefault(device, label.strip())
+    return result
+
+
+def tcp_state(pid):
+    # /proc/net is network-namespace wide. Match only sockets owned by this child.
+    root = Path("/proc") / str(pid)
+    inodes = set()
+    for fd in (root / "fd").iterdir():
+        try:
+            link = os.readlink(fd)
+        except FileNotFoundError:
+            continue
+        if link.startswith("socket:["):
+            inodes.add(link[8:-1])
+    states = set()
+    for proto in ("tcp", "tcp6"):
+        table = root / "net" / proto
+        if table.exists():
+            for row in table.read_text().splitlines()[1:]:
+                fields = row.split()
+                if fields[9] in inodes:
+                    states.add(fields[3])
+    return "01" in states, "08" in states  # ESTABLISHED, CLOSE_WAIT
+
+
+def store_devices(rows):
+    # Use the local Noctalia IPC socket so names and IDs never appear in process arguments.
+    display = os.environ.get("WAYLAND_DISPLAY", "wayland-0")
+    address = RUNTIME.parent / f"noctalia-{display}.sock"
+    key = 'plugin_settings."ashmitw/airplay".allowed_devices'
+    value = json.dumps(rows, ensure_ascii=False)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as ipc:
+        ipc.settimeout(2)
+        ipc.connect(str(address))
+        ipc.sendall(f"config-set {key} {value}".encode())
+        ipc.shutdown(socket.SHUT_WR)
+        with ipc.makefile("rb") as reply:
+            return reply.readline().strip() == b"ok"
 
 
 class Receiver:
@@ -36,9 +79,9 @@ class Receiver:
         self.state = "Off"
         self.retry = None
 
-    def publish(self, state, code=""):
+    def publish(self, state, code="", **extra):
         self.state = state
-        print(json.dumps(dict(mode=self.mode, state=state, code=code, name=self.name)), flush=True)
+        print(json.dumps(dict(mode=self.mode, state=state, code=code, name=self.name, **extra)), flush=True)
 
     def stop(self):
         if self.child:
@@ -55,10 +98,13 @@ class Receiver:
         self.stop()
         self.mode = mode
         self.retry = self.expiry = self.disconnect = self.clear = None
-        self.clients = set()
+        self.probe = self.candidate = self.peer = None
+        self.devices = {}
+        self.used = False
         self.buffer = b""
         try:
             settings = json.loads(self.config.read_text())
+            self.rows = settings.get("devices") or []
             name = settings["name"].strip()
             self.name = name if name and not name.startswith("-") and name.isprintable() else "AirPlay"
         except (OSError, ValueError, KeyError, AttributeError, TypeError):
@@ -74,13 +120,17 @@ class Receiver:
         try:
             if mode == "Personal":
                 try:
-                    ids = personal_ids(settings.get("devices"))
+                    self.devices = personal_devices(self.rows)
                 except ValueError as error:
                     self.publish(str(error))
                     return
-                os.write(fd, "".join(f"allow {device}\n" for device in ids).encode())
+                os.write(fd, "".join(f"allow {device}\n" for device in self.devices).encode())
                 os.lseek(fd, 0, os.SEEK_SET)
                 args.append("-restrict")
+            elif mode == "Discover":
+                # Reject every request until the user explicitly adds a device.
+                args.append("-restrict")
+                self.expiry = time.monotonic() + 120
             else:
                 args.append("-pw")
                 self.expiry = time.monotonic() + 300
@@ -91,32 +141,88 @@ class Receiver:
         finally:
             os.close(fd)
 
+    def request(self, raw_name, device):
+        if not DEVICE_ID.fullmatch(device):
+            return
+        name = "".join(c for c in raw_name if c.isprintable() and c != "|").strip()[:48] or "Phone"
+        if self.mode == "Discover":
+            if not self.candidate:
+                self.candidate = (secrets.token_hex(8), device, name)
+                self.publish("Review", token=self.candidate[0], device=device, label=name)
+        elif self.mode == "Guest" or device in self.devices:
+            self.peer = self.devices.get(device) or name
+            self.used = True
+            if self.state == "Connected":
+                self.publish("Connected", label=self.peer)
+
+    def approve(self, token):
+        if not self.candidate or self.candidate[0] != token or time.monotonic() >= self.expiry:
+            return
+        _, device, name = self.candidate
+        try:
+            stored = personal_devices(self.rows) if self.rows else {}
+            if device in stored:
+                self.switch("Personal")
+                return
+            if store_devices(self.rows + [f"{name} | {device}"]):
+                self.candidate = None
+                self.publish("Saving")
+                return
+        except (ValueError, OSError):
+            pass
+        self.candidate = None
+        self.publish("Save failed")
+
     def line(self, line):
+        line = line.strip()
         if "Initialized server socket(s)" in line and self.state == "Starting":
             self.publish("Listening")
-        if match := re.search(r"Accepted \S+ client on socket (\d+)", line):
-            self.clients.add(match[1])
-        if match := re.search(r"Connection closed on socket (\d+)", line):
-            self.clients.discard(match[1])
-            if not self.clients and self.state == "Connected":
-                self.disconnect = time.monotonic() + 1
+        if match := REQUEST.fullmatch(line):
+            self.request(match[1], match[2].upper())
+        if self.mode == "Discover":
+            return
+        if line.startswith(("Accepted ", "Connection closed on socket", "connection request from ")):
+            self.probe = time.monotonic() + 2
         if self.mode == "Guest" and self.state != "Connected":
             if match := re.search(r'ENTER PIN = "(\d{4})" AS AIRPLAY PASSWORD', line):
                 self.clear = time.monotonic() + 60
                 self.publish("Pairing", match[1])
-        if any(s in line for s in ("begin video stream wxh", "start audio connection", "Client authentication success")):
+        if any(s in line for s in ("begin video stream wxh", "start audio connection",
+                                   "Client authentication success", "Mirroring initialized successfully")):
             self.clear = self.expiry = self.disconnect = None
-            self.publish("Connected")
-        if "lost connection with client" in line and self.state == "Connected":
-            self.disconnect = time.monotonic() + 1
+            self.used = True
+            self.probe = time.monotonic() + 2
+            self.publish("Connected", **({"label": self.peer} if self.peer else {}))
+        if "lost connection with client" in line:
+            self.probe = time.monotonic() + 1
+
+    def check_idle(self, now):
+        try:
+            active, stale = tcp_state(self.child.pid)
+        except OSError:
+            self.probe = now + 3
+            return
+        if active:
+            if self.mode == "Personal" and self.peer and self.state == "Listening":
+                self.publish("Connected", label=self.peer)
+            self.disconnect = None
+            self.probe = now + 3
+        elif self.used or stale:
+            # A session can open a new socket between requests. Recheck after a grace period.
+            if self.disconnect is None:
+                self.disconnect = now + 2
+                self.probe = None
+            else:
+                self.switch("Personal")
+        else:
+            self.probe = self.disconnect = None
 
     def tick(self):
         now = time.monotonic()
-        if self.retry and now >= self.retry or self.expiry and now >= self.expiry:
+        if (self.retry and now >= self.retry) or (self.expiry and now >= self.expiry):
             self.switch("Personal")
-        elif self.disconnect and now >= self.disconnect:
-            # Drop the decoder context after each session, including Personal sessions.
-            self.switch("Personal")
+        elif (self.disconnect and now >= self.disconnect) or (self.probe and now >= self.probe):
+            self.check_idle(now)
         elif self.clear and now >= self.clear:
             self.clear = None
             self.publish("Listening")
@@ -131,7 +237,7 @@ class Receiver:
             pipe = self.child.stdout if self.child else None
             if pipe:
                 poll.register(pipe, select.POLLIN)
-            deadlines = [d for d in (self.retry, self.expiry, self.disconnect, self.clear) if d]
+            deadlines = [d for d in (self.retry, self.expiry, self.disconnect, self.clear, self.probe) if d]
             timeout = max(0, int((min(deadlines) - time.monotonic()) * 1000) + 1) if deadlines else None
             events = dict(poll.poll(timeout))
             if pipe:
@@ -150,9 +256,11 @@ class Receiver:
                     self.retry = time.monotonic() + 10
             if control.fileno() in events:
                 cmd = control.recv(32).decode(errors="ignore")
-                if cmd == "Reload":
-                    self.switch(self.mode)
-                elif cmd == "Off" or (self.state != "Connected" and cmd in ("Personal", "Guest")):
+                if cmd.startswith("Allow:"):
+                    self.approve(cmd[6:])
+                elif cmd == "Reload":
+                    self.switch("Personal" if self.mode == "Discover" else self.mode)
+                elif cmd == "Off" or (self.state != "Connected" and cmd in ("Personal", "Guest", "Discover")):
                     self.switch(cmd)
             self.tick()
 

@@ -1,6 +1,6 @@
 # AirPlay
 
-Mirror an iPhone or iPad on Linux, with audio, using UxPlay. Keep a list of personal devices or let a guest connect with a temporary code. The sender controls playback and input.
+Mirror an iPhone or iPad on Linux, with audio, using [UxPlay](https://github.com/FDH2/UxPlay). Keep a list of personal devices or let a guest connect with a temporary code. The sender controls playback and input.
 
 ## Plugin
 
@@ -43,3 +43,7 @@ An empty or malformed list blocks Personal mode. The AirPlay ID can differ from 
 - Noctalia saves names and IDs locally. The helper reads a copy in the plugin data directory (`receiver.json`). It uses a lock and a control socket under `$XDG_RUNTIME_DIR/noctalia-airplay/` and writes approved IDs through local Noctalia IPC.
 - The service runs a Python helper and a single UxPlay child with line-buffered output. UxPlay advertises the receiver on the LAN, opens the video window and handles audio. It requests up to 60 fps with automatic decoding. Disabling timestamp synchronization favors responsiveness and may cause audio drift.
 - After the last connection closes, the helper checks twice before restarting UxPlay to release decoder resources. The receiver may disappear from the device list briefly.
+
+## Credits
+
+[UxPlay](https://github.com/FDH2/UxPlay) powers AirPlay mirroring and audio. Thanks to [antimof](https://github.com/antimof) for creating UxPlay and to [FDH2](https://github.com/FDH2) and the other contributors for continuing its development. UxPlay is licensed under [GPL-3.0](https://github.com/FDH2/UxPlay/blob/master/LICENSE).
